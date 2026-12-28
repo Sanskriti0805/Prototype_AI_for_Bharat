@@ -24,7 +24,6 @@ import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import DailyLegalDose from "@/components/DailyLegalDose";
 import { apiClient } from '@/lib/axios';
-import { getUserId } from "@/utils/userId";
 import { useLanguage } from "@/context/LanguageContext";
 
 const SERVICE_KEYS = [
@@ -87,9 +86,8 @@ export default function NyayDashboard() {
   const [casesLoading, setCasesLoading] = useState(true);
 
   useEffect(() => {
-    const userId = getUserId();
     apiClient
-      .get(`/api/cases/${userId}?userId=${userId}`)
+      .get('/api/cases')
       .then((res) => {
         const sorted = (res.data.cases || [])
           .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))

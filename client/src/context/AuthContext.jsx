@@ -1,10 +1,16 @@
 import { createContext, useContext, useState, useEffect, useMemo } from 'react'
 import axios from 'axios'
-import { getUserId } from '@/utils/userId'
+import { API_BASE, attachToken, clearSession, readSession, saveSession } from '@/lib/session'
 
 const AuthContext = createContext(null)
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000'
+/** Ask the server for a signed guest session: each one gets its own private id. */
+async function startGuestSession(name, language) {
+  const res = await axios.post(`${API_BASE}/api/auth/guest`, { name, language })
+  const guest = { ...res.data.user, token: res.data.token }
+  saveSession(guest)
+  return guest
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
@@ -12,18 +18,7 @@ export function AuthProvider({ children }) {
 
   // ── Axios interceptor: attach token to every request ──
   useEffect(() => {
-    const reqInterceptor = axios.interceptors.request.use((config) => {
-      const saved = localStorage.getItem('intgov_user')
-      if (saved) {
-        try {
-          const { token } = JSON.parse(saved)
-          if (token) {
-            config.headers.Authorization = `Bearer ${token}`
-          }
-        } catch { /* ignore */ }
-      }
-      return config
-    })
+    const reqInterceptor = axios.interceptors.request.use(attachToken)
 
     const resInterceptor = axios.interceptors.response.use(
       (response) => response,
@@ -31,7 +26,7 @@ export function AuthProvider({ children }) {
         // Auto-logout on 401 (expired / invalid token)
         if (error.response?.status === 401 && !error.config?.url?.includes('/auth/')) {
           setUser(null)
-          localStorage.removeItem('intgov_user')
+          clearSession()
         }
         return Promise.reject(error)
       }
@@ -46,34 +41,29 @@ export function AuthProvider({ children }) {
   // ── On mount: validate saved session ──
   useEffect(() => {
     const verify = async () => {
-      const saved = localStorage.getItem('intgov_user')
-      if (!saved) { setLoading(false); return }
-
+      const saved = readSession()
       try {
-        const parsed = JSON.parse(saved)
-
-        // Guest users don't have a JWT — just trust localStorage
-        if (parsed.isGuest) {
-          setUser(parsed)
-          setLoading(false)
-          return
-        }
-
-        // Verify JWT with backend
-        if (parsed.token) {
-          const res = await axios.get(`${API_BASE}/api/auth/me`, {
-            headers: { Authorization: `Bearer ${parsed.token}` },
-          })
-          const verified = { ...res.data.user, token: parsed.token }
+        if (saved?.isGuest && !saved.token) {
+          // Guest from before guests had tokens — give them one, keep their name
+          setUser(await startGuestSession(saved.name, saved.language))
+        } else if (saved?.token) {
+          // Verify JWT with backend
+          const res = await axios.get(`${API_BASE}/api/auth/me`)
+          const verified = { ...res.data.user, token: saved.token }
           setUser(verified)
-          localStorage.setItem('intgov_user', JSON.stringify(verified))
+          saveSession(verified)
         } else {
-          // No token — clear stale data
-          localStorage.removeItem('intgov_user')
+          clearSession()
         }
-      } catch {
-        // Token expired or invalid — clear session
-        localStorage.removeItem('intgov_user')
+      } catch (err) {
+        if (err.response?.status === 401) {
+          // Token expired or invalid
+          clearSession()
+        } else if (saved.token) {
+          // Server unreachable: keep the session. For a guest the token is the
+          // only way back to their cases, so it must not be thrown away.
+          setUser(saved)
+        }
       } finally {
         setLoading(false)
       }
@@ -87,7 +77,7 @@ export function AuthProvider({ children }) {
       const res = await axios.post(`${API_BASE}/api/auth/login`, { userId: email, password })
       const userData = { ...res.data.user, token: res.data.token }
       setUser(userData)
-      localStorage.setItem('intgov_user', JSON.stringify(userData))
+      saveSession(userData)
       return { success: true }
     } catch (err) {
       return { success: false, error: err.response?.data?.error || 'Login failed' }
@@ -99,31 +89,26 @@ export function AuthProvider({ children }) {
       const res = await axios.post(`${API_BASE}/api/auth/signup`, { name, email, password, phone })
       const userData = { ...res.data.user, token: res.data.token }
       setUser(userData)
-      localStorage.setItem('intgov_user', JSON.stringify(userData))
+      saveSession(userData)
       return { success: true }
     } catch (err) {
       return { success: false, error: err.response?.data?.error || 'Signup failed' }
     }
   }
 
-  // Quick login — creates a guest session without password (for non-tech users)
-  const quickLogin = (name, language = 'hi') => {
-    const guestUser = {
-      userId: getUserId(),
-      name: name || 'Guest User',
-      role: 'citizen',
-      language,
-      isGuest: true,
+  // Quick login — starts a guest session without password (for non-tech users)
+  const quickLogin = async (name, language = 'hi') => {
+    try {
+      setUser(await startGuestSession(name, language))
+      return { success: true }
+    } catch (err) {
+      return { success: false, error: err.response?.data?.error || 'Could not start. Please try again.' }
     }
-    setUser(guestUser)
-    localStorage.setItem('intgov_user', JSON.stringify(guestUser))
-    return { success: true }
   }
 
   // Google OAuth — redirect to server's Google auth endpoint
   const googleLogin = () => {
-    const serverBase = import.meta.env.VITE_API_URL || 'http://localhost:5000'
-    window.location.href = `${serverBase}/auth/google`
+    window.location.href = `${API_BASE}/auth/google`
   }
 
   // Handle Google OAuth callback — called from the callback route component
@@ -132,7 +117,7 @@ export function AuthProvider({ children }) {
       const { token, user: userData } = data
       const fullUser = { ...userData, token }
       setUser(fullUser)
-      localStorage.setItem('intgov_user', JSON.stringify(fullUser))
+      saveSession(fullUser)
       return { success: true }
     } catch {
       return { success: false, error: 'Failed to process Google login' }
@@ -141,7 +126,7 @@ export function AuthProvider({ children }) {
 
   const logout = () => {
     setUser(null)
-    localStorage.removeItem('intgov_user')
+    clearSession()
   }
 
   const value = useMemo(() => ({

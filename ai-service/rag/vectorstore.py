@@ -9,6 +9,9 @@ import os
 # Persistent storage in ai-service/data/chroma_db
 CHROMA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "chroma_db")
 
+# Anything uploaded by a user is private and is never returned by a search.
+PRIVATE_CATEGORY = "User Upload"
+
 _client = None
 _collection = None
 
@@ -53,12 +56,14 @@ def add_documents(texts: list[str], metadatas: list[dict] = None, ids: list[str]
 
 
 def query(text: str, n_results: int = 5, where: dict = None):
-    """Query the vector store for relevant documents."""
+    """Query the vector store for relevant documents, leaving out private uploads."""
     collection = get_collection()
-    kwargs = {"query_texts": [text], "n_results": n_results}
-    if where:
-        kwargs["where"] = where
-    results = collection.query(**kwargs)
+    public_only = {"category": {"$ne": PRIVATE_CATEGORY}}
+    results = collection.query(
+        query_texts=[text],
+        n_results=n_results,
+        where={"$and": [public_only, where]} if where else public_only,
+    )
     return results
 
 

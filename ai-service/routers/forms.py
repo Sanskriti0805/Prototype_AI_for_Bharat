@@ -1,6 +1,6 @@
 """
-Forms router — endpoints for legal form analysis, field detection, AI suggestions,
-AI assist, and filled-form export.
+Forms router — endpoints for legal form analysis, field detection, AI suggestions
+and AI assist. Uploaded forms are deleted as soon as their text has been read.
 """
 import os
 import json
@@ -10,17 +10,12 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Body
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from pydantic import BaseModel
 
 from routers.legal import invoke_bedrock
 
 router = APIRouter()
-
-# Temp directory for uploaded forms
-UPLOAD_DIR = Path(tempfile.gettempdir()) / "formauto_uploads"
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # ── Pydantic models ──
@@ -61,18 +56,6 @@ class AIAssistRequest(BaseModel):
     fields: List[Dict[str, Any]] = []
     context: str = ""
     language: str = "en"
-
-
-class FieldValue(BaseModel):
-    id: str
-    value: str
-
-
-class FormExportRequest(BaseModel):
-    form_id: str
-    field_values: List[FieldValue]
-    original_filename: str = ""
-    export_format: str = "pdf"
 
 
 # ── Helpers ──
@@ -323,18 +306,18 @@ async def analyze_form(
     if ext not in [".pdf", ".png", ".jpg", ".jpeg", ".tiff", ".bmp"]:
         raise HTTPException(status_code=400, detail="Unsupported file type. Use PDF or image files.")
 
-    # Save uploaded file
-    save_path = UPLOAD_DIR / f"{form_id}_{filename}"
     contents = await file.read()
-    with open(save_path, "wb") as f:
-        f.write(contents)
 
     try:
-        # 1. Extract text/layout
-        if ext == ".pdf":
-            pages_data = _extract_text_from_pdf(str(save_path))
-        else:
-            pages_data = _extract_text_from_image(str(save_path))
+        # 1. Extract text/layout. The folder and the form in it are deleted when
+        # this block ends, whether or not reading it worked.
+        with tempfile.TemporaryDirectory(prefix="formauto_") as folder:
+            save_path = Path(folder) / f"form{ext}"
+            save_path.write_bytes(contents)
+            if ext == ".pdf":
+                pages_data = _extract_text_from_pdf(str(save_path))
+            else:
+                pages_data = _extract_text_from_image(str(save_path))
 
         if not pages_data or all(len(p.get("words", [])) == 0 for p in pages_data):
             raise HTTPException(status_code=422, detail="Could not extract any text from the document.")
@@ -437,27 +420,3 @@ async def ai_assist(body: AIAssistRequest):
         return {"response": response}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"AI assist failed: {str(e)}")
-
-
-@router.post("/export")
-async def export_filled_form(body: FormExportRequest = Body(...)):
-    """Download the form with filled values overlaid as a PDF."""
-    if not body.original_filename:
-        raise HTTPException(status_code=400, detail="Missing original_filename.")
-
-    original_path = UPLOAD_DIR / f"{body.form_id}_{body.original_filename}"
-    if not original_path.exists():
-        raise HTTPException(status_code=404, detail="Original form file not found.")
-
-    # For now, return the original file — client-side rendering handles overlay
-    # In production, use reportlab/fpdf2 to overlay text onto PDF pages
-    def iterfile():
-        try:
-            with open(original_path, "rb") as f:
-                yield from f
-        finally:
-            pass  # Keep original for re-downloads
-
-    filename = f"filled_{body.form_id}.pdf"
-    headers = {'Content-Disposition': f'attachment; filename="{filename}"'}
-    return StreamingResponse(iterfile(), media_type="application/pdf", headers=headers)

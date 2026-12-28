@@ -1,10 +1,11 @@
 import { Router } from 'express'
 import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb'
 import bcrypt from 'bcryptjs'
-import jwt from 'jsonwebtoken'
 import passport from 'passport'
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20'
 import { dynamo, TABLES } from '../config/dynamodb.js'
+import { requireAuth } from '../middleware/auth.js'
+import { issueSession, issueGuestSession } from '../lib/tokens.js'
 
 const router = Router()
 
@@ -87,6 +88,10 @@ router.post('/signup', async (req, res) => {
     if (!name || !email || !password) {
       return res.status(400).json({ error: 'Name, email, and password are required' })
     }
+    // The email becomes the user id, so it must not look like a guest or demo id
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address' })
+    }
 
     // Check if user already exists
     const existing = await dynamo.send(
@@ -117,13 +122,7 @@ router.post('/signup', async (req, res) => {
       })
     )
 
-    const token = jwt.sign(
-      { userId, role: 'citizen', name },
-      process.env.JWT_SECRET,
-      { expiresIn: '7d' }
-    )
-
-    return res.json({ token, user: { userId, name, role: 'citizen' } })
+    return res.json(issueSession({ userId, name, role: 'citizen' }))
   } catch (err) {
     console.error(err)
     return res.status(500).json({ error: 'Signup failed' })
@@ -151,13 +150,7 @@ router.post('/login', async (req, res) => {
     const valid = await bcrypt.compare(password, user.passwordHash)
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' })
 
-    const token = jwt.sign(
-      { userId: user.userId, role: user.role, name: user.name, panchayatId: user.panchayatId },
-      process.env.JWT_SECRET,
-      { expiresIn: '7d' }
-    )
-
-    return res.json({ token, user: { userId: user.userId, name: user.name, role: user.role } })
+    return res.json(issueSession(user))
   } catch (err) {
     console.error(err)
     return res.status(500).json({ error: 'Login failed' })
@@ -165,21 +158,23 @@ router.post('/login', async (req, res) => {
 })
 
 /**
+ * POST /api/auth/guest — no-password entry
+ * Body: { name?, language? }
+ */
+router.post('/guest', (req, res) => {
+  try {
+    return res.status(201).json(issueGuestSession(req.body || {}))
+  } catch (err) {
+    console.error(err)
+    return res.status(500).json({ error: 'Could not start a guest session' })
+  }
+})
+
+/**
  * GET /api/auth/me
  * Header: Authorization: Bearer <token>
  */
-router.get('/me', (req, res) => {
-  const auth = req.headers.authorization
-  if (!auth || !auth.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'No token' })
-  }
-  try {
-    const decoded = jwt.verify(auth.slice(7), process.env.JWT_SECRET)
-    return res.json({ user: decoded })
-  } catch {
-    return res.status(401).json({ error: 'Invalid token' })
-  }
-})
+router.get('/me', requireAuth, (req, res) => res.json({ user: req.user }))
 
 // ── Google OAuth Routes ──
 
@@ -207,15 +202,11 @@ router.get('/google/callback', (req, res, next) => {
     }
 
     try {
-      const token = jwt.sign(
-        { userId: user.userId, role: user.role, name: user.name },
-        process.env.JWT_SECRET,
-        { expiresIn: '7d' }
-      )
+      const session = issueSession(user)
 
       const userData = encodeURIComponent(JSON.stringify({
-        token,
-        user: { userId: user.userId, name: user.name, role: user.role, avatar: user.avatar || '' },
+        token: session.token,
+        user: { ...session.user, avatar: user.avatar || '' },
       }))
 
       return res.redirect(`${clientUrl}/auth/google/callback?data=${userData}`)

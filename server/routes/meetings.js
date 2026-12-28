@@ -2,17 +2,21 @@ import { Router } from 'express'
 import { PutCommand, QueryCommand, GetCommand, DeleteCommand } from '@aws-sdk/lib-dynamodb'
 import { v4 as uuidv4 } from 'uuid'
 import { dynamo, TABLES } from '../config/dynamodb.js'
+import { requireAuth } from '../middleware/auth.js'
+import { requireOwnPanchayat } from '../lib/records.js'
 
 const router = Router()
+router.use(requireAuth)
 
 /**
  * POST /api/meetings
  * Save a generated MOM.
- * Body: { panchayatId, meetingDate, location, attendees, meetingType, transcript, minutes }
+ * Body: { meetingDate, location, attendees, meetingType, transcript, minutes }
  */
 router.post('/', async (req, res) => {
   try {
-    const { panchayatId = 'default', meetingDate, location, attendees, meetingType, transcript, minutes } = req.body
+    const { meetingDate, location, attendees, meetingType, transcript, minutes } = req.body
+    const panchayatId = req.user.userId
     if (!minutes) return res.status(400).json({ error: 'minutes required' })
 
     const meetingId = uuidv4()
@@ -43,19 +47,18 @@ router.post('/', async (req, res) => {
 })
 
 /**
- * GET /api/meetings?panchayatId=xxx&limit=20
- * List all saved MOMs for a panchayat, newest first.
+ * GET /api/meetings?limit=20
+ * List the signed-in user's saved MOMs, newest first.
  */
 router.get('/', async (req, res) => {
   try {
-    const panchayatId = req.query.panchayatId || 'default'
     const limit = Math.min(parseInt(req.query.limit) || 20, 50)
 
     const result = await dynamo.send(new QueryCommand({
       TableName: TABLES.MEETINGS,
       KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
       ExpressionAttributeValues: {
-        ':pk': `PANCHAYAT#${panchayatId}`,
+        ':pk': `PANCHAYAT#${req.user.userId}`,
         ':prefix': 'MEETING#',
       },
       ScanIndexForward: false,   // newest first
@@ -85,7 +88,7 @@ router.get('/', async (req, res) => {
  * Fetch a single MOM with full minutes + transcript.
  * SK must be URL-encoded.
  */
-router.get('/:panchayatId/:sk', async (req, res) => {
+router.get('/:panchayatId/:sk', requireOwnPanchayat, async (req, res) => {
   try {
     const { panchayatId, sk } = req.params
     const result = await dynamo.send(new GetCommand({
@@ -107,7 +110,7 @@ router.get('/:panchayatId/:sk', async (req, res) => {
 /**
  * DELETE /api/meetings/:panchayatId/:sk
  */
-router.delete('/:panchayatId/:sk', async (req, res) => {
+router.delete('/:panchayatId/:sk', requireOwnPanchayat, async (req, res) => {
   try {
     const { panchayatId, sk } = req.params
     await dynamo.send(new DeleteCommand({

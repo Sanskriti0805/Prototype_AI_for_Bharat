@@ -2,10 +2,19 @@ import { Router } from 'express'
 import { ScanCommand, PutCommand } from '@aws-sdk/lib-dynamodb'
 import { dynamo, TABLES } from '../config/dynamodb.js'
 import nodemailer from 'nodemailer'
+import { requireAuth, requireRole } from '../middleware/auth.js'
+import { buildStats, caseSummary, meetingSummary, newestFirst } from '../lib/adminViews.js'
+import adminDemoRoutes from './adminDemo.js'
 
 const router = Router()
 
-const MONTH_LABELS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+// The public demo admin is answered entirely from sample data and never
+// reaches the handlers below. requireRole rejects demo sessions as well.
+router.use(requireAuth)
+router.use((req, res, next) =>
+  req.user.demo && req.user.role === 'admin' ? adminDemoRoutes(req, res, next) : next()
+)
+router.use(requireRole('admin'))
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/admin/stats  (existing — unchanged)
@@ -19,50 +28,12 @@ router.get('/stats', async (req, res) => {
       dynamo.send(new ScanCommand({ TableName: TABLES.MEETINGS })),
     ])
 
-    const cases     = casesRes.Items || []
-    const grievances = grievancesRes.Items || []
-    const alerts    = (alertsRes.Items || []).filter(a => !a.resolved)
-    const meetings  = meetingsRes.Items || []
-
-    const now = new Date()
-    const monthly = {}
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-      monthly[key] = { month: MONTH_LABELS[d.getMonth()], cases: 0, grievances: 0 }
-    }
-    cases.forEach(c => { if (c.createdAt && monthly[c.createdAt.slice(0,7)]) monthly[c.createdAt.slice(0,7)].cases++ })
-    grievances.forEach(g => { if (g.createdAt && monthly[g.createdAt.slice(0,7)]) monthly[g.createdAt.slice(0,7)].grievances++ })
-
-    const typeMap = {}
-    cases.forEach(c => { const t = c.type || 'Other'; typeMap[t] = (typeMap[t] || 0) + 1 })
-    const caseTypes = Object.entries(typeMap).sort((a,b) => b[1]-a[1]).slice(0,6).map(([type,count]) => ({ type, count }))
-
-    const panchayatSet = new Set([
-      ...cases.map(c => c.panchayatId).filter(Boolean),
-      ...grievances.map(g => g.panchayatId).filter(Boolean),
-    ])
-
-    const recentAlerts = alerts
-      .sort((a,b) => (b.createdAt||'').localeCompare(a.createdAt||''))
-      .slice(0,10)
-      .map(a => ({
-        id: a.PK, panchayat: a.panchayatId||'Unknown', message: a.message||'',
-        severity: a.severity||'warning', type: a.type||'PATTERN',
-        count: a.count||0, createdAt: a.createdAt, time: formatRelativeTime(a.createdAt),
-      }))
-
-    return res.json({
-      stats: {
-        totalCases: cases.length, totalGrievances: grievances.length,
-        totalMeetings: meetings.length, activePanchayats: panchayatSet.size,
-        openAlerts: alerts.length, resolvedCases: cases.filter(c => c.status === 'Resolved').length,
-      },
-      monthly: Object.values(monthly),
-      caseTypes,
-      statusBreakdown: cases.reduce((m,c) => { const s=c.status||'Filed'; m[s]=(m[s]||0)+1; return m }, {}),
-      alerts: recentAlerts,
-    })
+    return res.json(buildStats({
+      cases: casesRes.Items || [],
+      grievances: grievancesRes.Items || [],
+      alerts: alertsRes.Items || [],
+      meetings: meetingsRes.Items || [],
+    }))
   } catch (err) {
     console.error('Admin stats error:', err)
     return res.status(500).json({ error: err.message })
@@ -90,32 +61,7 @@ router.get('/cases', async (req, res) => {
       if (uid) userMap[uid] = u
     })
 
-    const cases = (casesRes.Items || [])
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-      .map(c => {
-        const u = userMap[c.userId] || {}
-        return {
-          caseId:         c.caseId,
-          type:           c.type || 'Unknown',
-          status:         c.status || 'Filed',
-          panchayatId:    c.panchayatId || '—',
-          language:       c.language || 'en',
-          lawCited:       c.lawCited || null,
-          isSigned:       c.isSigned || false,
-          maskedAadhaar:  c.maskedAadhaar || null,
-          dispatchedAt:   c.dispatchedAt || null,
-          respondentEmail:c.respondentEmail || null,
-          createdAt:      c.createdAt,
-          updatedAt:      c.updatedAt,
-          // First 200 chars as gist
-          gist:           (c.description || c.transcript || '').slice(0, 200),
-          // User info
-          userId:         c.userId || null,
-          userName:       u.name || u.displayName || null,
-          userEmail:      u.email || null,
-          userPhone:      u.phone || null,
-        }
-      })
+    const cases = newestFirst(casesRes.Items).map(c => caseSummary(c, userMap[c.userId]))
 
     return res.json({ cases, total: cases.length })
   } catch (err) {
@@ -244,7 +190,7 @@ router.get('/grievances', async (req, res) => {
       FilterExpression: 'SK = :sk',
       ExpressionAttributeValues: { ':sk': 'METADATA' },
     }))
-    const grievances = (result.Items || []).sort((a,b) => (b.createdAt||'').localeCompare(a.createdAt||''))
+    const grievances = newestFirst(result.Items)
     return res.json({ grievances, total: grievances.length })
   } catch (err) {
     console.error('Admin /grievances error:', err)
@@ -258,11 +204,7 @@ router.get('/grievances', async (req, res) => {
 router.get('/meetings', async (req, res) => {
   try {
     const result = await dynamo.send(new ScanCommand({ TableName: TABLES.MEETINGS }))
-    const meetings = (result.Items || [])
-      .sort((a,b) => (b.createdAt||'').localeCompare(a.createdAt||''))
-      .map(({ meetingId, meetingDate, location, attendees, meetingType, panchayatId, createdAt, SK, PK }) =>
-        ({ meetingId, meetingDate, location, attendees, meetingType, panchayatId, createdAt, SK, PK })
-      )
+    const meetings = newestFirst(result.Items).map(meetingSummary)
     return res.json({ meetings, total: meetings.length })
   } catch (err) {
     console.error('Admin /meetings error:', err)
@@ -304,15 +246,5 @@ router.get('/budget', async (req, res) => {
     return res.status(500).json({ error: err.message })
   }
 })
-
-function formatRelativeTime(iso) {
-  if (!iso) return ''
-  const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 60) return `${mins}m ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs}h ago`
-  return `${Math.floor(hrs / 24)}d ago`
-}
 
 export default router

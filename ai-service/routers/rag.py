@@ -2,7 +2,9 @@
 RAG router — endpoints for legal Q&A, document analysis, and knowledge base management.
 """
 import io
-from fastapi import APIRouter, UploadFile, File, Form
+import os
+import secrets
+from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
 from typing import Optional
 from rag.retrieval import retrieve_and_answer, analyze_document, chat_about_document
@@ -12,6 +14,16 @@ from rag.knowledge_base import seed_knowledge_base
 from rag.web_search import search_indian_legal, search_recent_news
 
 router = APIRouter()
+
+
+def require_kb_admin(x_admin_key: str = Header("")):
+    """
+    Changing the shared legal knowledge affects every user's answers, so it needs
+    the KB_ADMIN_KEY. With no key set on the server, changes are switched off.
+    """
+    expected = os.getenv("KB_ADMIN_KEY", "")
+    if not expected or not secrets.compare_digest(x_admin_key.encode(), expected.encode()):
+        raise HTTPException(status_code=403, detail="Not allowed")
 
 
 class ChatRequest(BaseModel):
@@ -133,20 +145,14 @@ async def analyze_uploaded_file(
     if not text.strip():
         return {"error": "Could not extract text from the file. The document may be scanned/image-based.", "filename": file.filename}
 
-    # Also ingest into knowledge base for future retrieval
-    chunks, metadatas = chunk_document(
-        text, metadata={"source": file.filename, "category": "User Upload"}
-    )
-    add_documents(texts=chunks, metadatas=metadatas)
-
+    # The document is private to this user: never add it to the shared knowledge base
     result = analyze_document(text=text, analysis_type=analysis_type)
     result["filename"] = file.filename
-    result["chunks_added"] = len(chunks)
     result["extracted_text"] = text  # Return full text for client-side analysis tabs & chat
     return result
 
 
-@router.post("/ingest")
+@router.post("/ingest", dependencies=[Depends(require_kb_admin)])
 async def ingest_text(body: IngestRequest):
     """
     Ingest text content into the knowledge base for future retrieval.
@@ -159,7 +165,7 @@ async def ingest_text(body: IngestRequest):
     return {"status": "ok", "chunks_added": count, "source": body.source}
 
 
-@router.post("/ingest-file")
+@router.post("/ingest-file", dependencies=[Depends(require_kb_admin)])
 async def ingest_file(
     file: UploadFile = File(...),
     category: str = Form("General")
@@ -186,7 +192,7 @@ async def knowledge_stats():
     return get_stats()
 
 
-@router.post("/seed")
+@router.post("/seed", dependencies=[Depends(require_kb_admin)])
 async def seed_kb():
     """Seed the knowledge base with built-in Indian legal knowledge."""
     result = seed_knowledge_base()

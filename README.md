@@ -299,7 +299,7 @@ A fully tabbed admin interface with live data pulled straight from DynamoDB:
 | **Meeting Minutes Panel** | Full AI-generated minutes: agenda items · key decisions · action items (assignee + deadline) · schemes discussed (badge chips) · funds approved · next meeting date · Hindi summary · original transcript |
 | **Budget** | All panchayat budget records with per-category spend progress bars; bars turn amber at 70% and red at 90% utilisation |
 
-**Login hint** — A 🔑 *Admin Demo Access* card is pinned to the top-right corner of the Login page. Clicking it auto-fills `admin@gmail.com` / `admin` and switches the form to Email Login mode — one more click to enter.
+**Login hint** — A 🔑 *Admin Demo Access* card is pinned to the top-right corner of the Login page. Clicking it auto-fills `admin@gmail.com` / `admin` and switches the form to Email Login mode — one more click to enter. This public account only ever sees made-up sample data.
 
 ### Multilingual (12 Languages)
 Amazon Translate + Polly + Transcribe cover: `hi` `en` `ta` `te` `mr` `bn` `gu` `kn` `ml` `pa` `or` `ur`
@@ -391,7 +391,7 @@ cd ai-service && pip install -r requirements.txt && cd ..
 **`server/.env`**
 ```env
 PORT=5000
-JWT_SECRET=change-me-in-production
+JWT_SECRET=                # long random value — signs every session, never share it
 AWS_REGION=ap-south-1
 AWS_ACCESS_KEY_ID=AKIA...
 AWS_SECRET_ACCESS_KEY=...
@@ -406,6 +406,7 @@ S3_BUCKET=intgov-documents-dev
 CLIENT_URL=http://localhost:5173
 GOOGLE_CLIENT_ID=          # optional — Google OAuth
 GOOGLE_CLIENT_SECRET=      # optional
+DEMO_ACCOUNTS=             # optional — comma-separated accounts with a public password
 ```
 
 **`ai-service/.env`**
@@ -450,9 +451,26 @@ npm run dev
 |---|---|---|
 | Citizen (Ramesh) | `citizen@demo.com` / `demo123` | File voice complaint in Hindi → see AI notice → case number issued |
 | Sarpanch (Sunita) | `sarpanch@demo.com` / `demo123` | Scheme voice search · AI budget · Record Gram Sabha · Integration alert |
-| Admin | `admin@gmail.com` / `admin` | Live stats · all complaints table · complaint detail panel · send follow-up email · grievances · meeting minutes · budget spend breakdown |
+| Admin (public demo) | `admin@gmail.com` / `admin` | Sample data only: stats · complaints table · complaint detail panel · grievances · meeting minutes · budget spend breakdown |
 
 **Integration demo trigger:** File 5 MGNREGA cases from the same panchayat → watch the cross-module alert appear on the Sarpanch dashboard automatically.
+
+---
+
+## Access rules
+
+- Every route needs a signed token, except sign-in, the scheme list and the health check.
+- People, guests included, can only read or change their own records. The server takes the user from the token.
+- `/api/admin` needs a real admin account. Create one with `create-admin.js` and keep its password private.
+- Accounts in `DEMO_ACCOUNTS` have public passwords. Each login gets its own temporary identity, and the demo admin only sees sample data.
+- Uploaded forms are deleted after reading, and uploaded documents are never added to the shared knowledge base.
+
+## Tests
+
+```bash
+cd server && npm test                          # local in-memory database, no AWS needed
+cd ai-service && pip install pytest httpx && python -m pytest tests
+```
 
 ---
 
@@ -462,6 +480,7 @@ npm run dev
 |---|---|---|---|
 | Express | `/api/auth/signup` | POST | Register user (citizen / sarpanch) |
 | Express | `/api/auth/login` | POST | Login → JWT token |
+| Express | `/api/auth/guest` | POST | No-password guest session → JWT token |
 | Express | `/api/cases` | POST / GET | File or list complaints |
 | Express | `/api/cases/:id/dispatch-email` | POST | Dispatch notice to one or multiple recipients; returns Section 65B metadata |
 | Express | `/api/grievances` | POST / GET / PATCH | Village grievances CRUD |

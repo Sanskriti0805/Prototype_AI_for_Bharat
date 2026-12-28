@@ -210,6 +210,7 @@ const en = {
   nav_admin: 'Admin',
   get_started: 'Get Started',
   logout: 'Logout',
+  guest_logout_warning: 'You are using a guest session. If you log out, you will not be able to open your saved cases and documents again. Log out anyway?',
 
   // ── NyayMitra Dashboard ──
   nyaymitra: 'NyayMitra',

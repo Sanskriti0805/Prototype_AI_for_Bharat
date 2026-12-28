@@ -1,18 +1,24 @@
 import { Router } from 'express'
-import { PutCommand, UpdateCommand, GetCommand, DeleteCommand, ScanCommand } from '@aws-sdk/lib-dynamodb'
+import { PutCommand, UpdateCommand, DeleteCommand, ScanCommand } from '@aws-sdk/lib-dynamodb'
 import { dynamo, TABLES } from '../config/dynamodb.js'
+import { requireAuth } from '../middleware/auth.js'
+import { loadOwned } from '../lib/records.js'
 
 const router = Router()
+router.use(requireAuth)
+
+const loadOwnDoc = (req, res) =>
+  loadOwned(req, res, { table: TABLES.CASES, pk: `DOC#${req.params.docId}` })
 
 /**
  * POST /api/documents — save a new document session
- * Body: { userId, fileName, documentText, analyses, chatMessages }
+ * Body: { fileName, documentText, analyses, chatMessages }
  */
 router.post('/', async (req, res) => {
   try {
-    const { userId, fileName, documentText, analyses, chatMessages } = req.body
-    if (!userId || !fileName) {
-      return res.status(400).json({ error: 'userId and fileName are required' })
+    const { fileName, documentText, analyses, chatMessages } = req.body
+    if (!fileName) {
+      return res.status(400).json({ error: 'fileName is required' })
     }
 
     const docId = `DOC-${Date.now()}-${Math.floor(Math.random() * 9000 + 1000)}`
@@ -22,7 +28,7 @@ router.post('/', async (req, res) => {
       PK: `DOC#${docId}`,
       SK: 'METADATA',
       docId,
-      userId,
+      userId: req.user.userId,
       fileName,
       // Cap text at 100K chars to stay within DynamoDB 400KB item limit
       documentText: (documentText || '').slice(0, 100000),
@@ -41,18 +47,15 @@ router.post('/', async (req, res) => {
 })
 
 /**
- * GET /api/documents?userId=xxx — list documents for a user
+ * GET /api/documents — list the signed-in user's documents
  * Returns lightweight list without full text (for sidebar/history).
  */
 router.get('/', async (req, res) => {
   try {
-    const { userId } = req.query
-    if (!userId) return res.status(400).json({ error: 'userId query param required' })
-
     const result = await dynamo.send(new ScanCommand({
       TableName: TABLES.CASES,
       FilterExpression: 'userId = :uid AND begins_with(PK, :prefix)',
-      ExpressionAttributeValues: { ':uid': userId, ':prefix': 'DOC#' },
+      ExpressionAttributeValues: { ':uid': req.user.userId, ':prefix': 'DOC#' },
       // Only return lightweight fields for the list view
       ProjectionExpression: 'docId, fileName, createdAt, updatedAt',
     }))
@@ -72,13 +75,8 @@ router.get('/', async (req, res) => {
  */
 router.get('/:docId', async (req, res) => {
   try {
-    const result = await dynamo.send(new GetCommand({
-      TableName: TABLES.CASES,
-      Key: { PK: `DOC#${req.params.docId}`, SK: 'METADATA' },
-    }))
-
-    if (!result.Item) return res.status(404).json({ error: 'Document not found' })
-    return res.json(result.Item)
+    const item = await loadOwnDoc(req, res)
+    if (item) return res.json(item)
   } catch (err) {
     console.error('Get document error:', err)
     return res.status(500).json({ error: 'Failed to get document' })
@@ -92,6 +90,7 @@ router.get('/:docId', async (req, res) => {
 router.put('/:docId', async (req, res) => {
   try {
     const { analyses, chatMessages } = req.body
+    if (!(await loadOwnDoc(req, res))) return
 
     let updateExpr = 'SET updatedAt = :u'
     const exprValues = { ':u': new Date().toISOString() }
@@ -124,6 +123,8 @@ router.put('/:docId', async (req, res) => {
  */
 router.delete('/:docId', async (req, res) => {
   try {
+    if (!(await loadOwnDoc(req, res))) return
+
     await dynamo.send(new DeleteCommand({
       TableName: TABLES.CASES,
       Key: { PK: `DOC#${req.params.docId}`, SK: 'METADATA' },

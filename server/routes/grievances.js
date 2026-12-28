@@ -1,18 +1,20 @@
 import { Router } from 'express'
-import { PutCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
+import { ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
 import { dynamo, TABLES } from '../config/dynamodb.js'
+import { requireAuth } from '../middleware/auth.js'
+import { loadOwned, putNew, requireOwnPanchayat } from '../lib/records.js'
 
 const router = Router()
+router.use(requireAuth)
 
 router.post('/', async (req, res) => {
   try {
-    const { panchayatId, subject, submittedBy, description, priority } = req.body
-    const id = `AGR-2026-${Math.floor(100 + Math.random() * 900)}`
+    const { subject, submittedBy, description, priority } = req.body
     const now = new Date().toISOString()
-    await dynamo.send(new PutCommand({
-      TableName: TABLES.GRIEVANCES,
-      Item: { PK: `GRIEVANCE#${id}`, SK: 'METADATA', id, panchayatId, subject, submittedBy, description, priority, status: 'New', createdAt: now },
-    }))
+    const { id } = await putNew(TABLES.GRIEVANCES, () => {
+      const id = `AGR-2026-${Math.floor(10000 + Math.random() * 90000)}`
+      return { PK: `GRIEVANCE#${id}`, SK: 'METADATA', id, panchayatId: req.user.userId, subject, submittedBy, description, priority, status: 'New', createdAt: now }
+    })
     return res.status(201).json({ id, status: 'New' })
   } catch (err) {
     console.error('Grievance POST error:', err.name, err.message)
@@ -23,7 +25,7 @@ router.post('/', async (req, res) => {
   }
 })
 
-router.get('/:panchayatId', async (req, res) => {
+router.get('/:panchayatId', requireOwnPanchayat, async (req, res) => {
   try {
     const result = await dynamo.send(new ScanCommand({
       TableName: TABLES.GRIEVANCES,
@@ -40,6 +42,11 @@ router.get('/:panchayatId', async (req, res) => {
 router.patch('/:id', async (req, res) => {
   try {
     const { status } = req.body
+    const own = await loadOwned(req, res, {
+      table: TABLES.GRIEVANCES, pk: `GRIEVANCE#${req.params.id}`, ownerField: 'panchayatId',
+    })
+    if (!own) return
+
     await dynamo.send(new UpdateCommand({
       TableName: TABLES.GRIEVANCES,
       Key: { PK: `GRIEVANCE#${req.params.id}`, SK: 'METADATA' },

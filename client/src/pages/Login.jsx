@@ -18,12 +18,19 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
 
-  const handleQuickLogin = () => {
+  const handleQuickLogin = async () => {
+    if (loading) return
     if (!name.trim()) {
       toast.error(t('enter_name'))
       return
     }
-    quickLogin(name.trim(), language)
+    setLoading(true)
+    const result = await quickLogin(name.trim(), language)
+    setLoading(false)
+    if (!result.success) {
+      toast.error(result.error)
+      return
+    }
     toast.success(`Welcome, ${name}! / स्वागत है, ${name}!`)
     navigate('/nyaymitra')
   }
@@ -55,7 +62,7 @@ export default function Login() {
           <span className="text-xs font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wider">Admin Demo Access</span>
         </div>
         <p className="text-[11px] text-amber-700/80 dark:text-amber-400/80 leading-snug">
-          Click below to auto-fill &amp; access the Admin dashboard:
+          Click below to auto-fill &amp; access the Admin dashboard (sample data only):
         </p>
         <button
           onClick={() => {
@@ -182,6 +189,7 @@ export default function Login() {
                 onClick={handleQuickLogin}
                 className="w-full"
                 size="lg"
+                loading={loading}
               >
                 {t('start_using')} <ArrowRight size={16} />
               </Button>

@@ -21,6 +21,14 @@ export default function Navbar() {
   const location = useLocation()
   const navigate = useNavigate()
 
+  const handleLogout = () => {
+    // A guest has no password, so logging out loses access to their cases
+    if (user?.isGuest && !window.confirm(t('guest_logout_warning'))) return
+    logout()
+    navigate('/')
+    setMobileOpen(false)
+  }
+
   const isActive = (href) =>
     href === '/' ? location.pathname === '/' : location.pathname.startsWith(href)
 
@@ -74,7 +82,7 @@ export default function Navbar() {
               <div className="hidden sm:flex items-center gap-2">
                 <span className="text-xs text-muted-foreground">{user?.name}</span>
                 <button
-                  onClick={() => { logout(); navigate('/') }}
+                  onClick={handleLogout}
                   className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors"
                   title={t('logout')}
                 >
@@ -122,7 +130,7 @@ export default function Navbar() {
               <div className="flex items-center justify-between px-3 py-2">
                 <span className="text-sm text-muted-foreground">{user?.name}</span>
                 <button
-                  onClick={() => { logout(); navigate('/'); setMobileOpen(false) }}
+                  onClick={handleLogout}
                   className="text-sm text-destructive hover:underline"
                 >
                   {t('logout')}

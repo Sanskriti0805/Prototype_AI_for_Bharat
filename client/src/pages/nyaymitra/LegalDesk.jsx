@@ -14,7 +14,6 @@ import Badge from '@/components/ui/Badge'
 import MarkdownRenderer from '@/components/ui/MarkdownRenderer'
 import { apiClient, aiClient } from '@/lib/axios'
 import toast from 'react-hot-toast'
-import { getUserId } from '@/utils/userId'
 
 const TABS = [
   { id: 'summary', labelKey: 'ld_tab_summary', icon: FileText },
@@ -87,8 +86,6 @@ export default function LegalDesk() {
   const [historyLoading, setHistoryLoading] = useState(false)
   const [currentDocId, setCurrentDocId] = useState(null)
 
-  const userId = getUserId()
-
   // ─── Load history on mount ───
   useEffect(() => {
     loadHistory()
@@ -107,7 +104,7 @@ export default function LegalDesk() {
   const loadHistory = async () => {
     setHistoryLoading(true)
     try {
-      const res = await apiClient.get(`/api/documents?userId=${userId}`)
+      const res = await apiClient.get('/api/documents')
       setHistory(res.data.documents || [])
     } catch {
       // Silently fail — history is non-critical
@@ -128,7 +125,6 @@ export default function LegalDesk() {
       } else {
         // Create new
         const res = await apiClient.post('/api/documents', {
-          userId,
           fileName: data.fileName || fileName,
           documentText: data.documentText || documentText,
           analyses: data.analyses || analyses,
@@ -141,7 +137,7 @@ export default function LegalDesk() {
     } catch (err) {
       console.error('Save document error:', err)
     }
-  }, [userId, fileName, documentText, analyses, chatMessages])
+  }, [fileName, documentText, analyses, chatMessages])
 
   // ─── Auto-save when analyses change ───
   useEffect(() => {
@@ -257,7 +253,7 @@ export default function LegalDesk() {
       setAnalyses({ summary: summaryData })
       setChatMessages([])
       setStep(1)
-      toast.success(`${t('ld_doc_loaded')}: ${file.name} (${res.data.chunks_added} sections extracted)`)
+      toast.success(`${t('ld_doc_loaded')}: ${file.name}`)
 
       // Save to history
       await saveDocument(null, {

@@ -1,8 +1,11 @@
 import { Router } from 'express'
 import { PutCommand } from '@aws-sdk/lib-dynamodb'
 import { dynamo, TABLES } from '../config/dynamodb.js'
+import { requireAuth } from '../middleware/auth.js'
+import { loadOwned } from '../lib/records.js'
 
 const router = Router()
+router.use(requireAuth)
 
 /**
  * POST /api/ecourts/file
@@ -10,7 +13,9 @@ const router = Router()
  */
 router.post('/file', async (req, res) => {
   try {
-    const { caseId, userId, type, notice } = req.body
+    const { caseId } = req.body
+    if (!(await loadOwned(req, res, { table: TABLES.CASES, pk: `CASE#${caseId}` }))) return
+
     const courtRef = `ECT/2026/${Math.floor(10000 + Math.random() * 90000)}`
     const now = new Date().toISOString()
 

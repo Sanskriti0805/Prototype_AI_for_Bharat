@@ -3,6 +3,7 @@ import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
 import { TranscribeClient, StartTranscriptionJobCommand, GetTranscriptionJobCommand } from '@aws-sdk/client-transcribe'
 import multer from 'multer'
 import { v4 as uuidv4 } from 'uuid'
+import { requireAuth } from '../middleware/auth.js'
 
 const router = Router()
 const upload = multer({ storage: multer.memoryStorage() })
@@ -22,7 +23,7 @@ const LANGUAGE_CODES = {
 }
 
 /** POST /api/voice/transcribe — transcribe audio from uploaded file */
-router.post('/transcribe', upload.single('audio'), async (req, res) => {
+router.post('/transcribe', requireAuth, upload.single('audio'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No audio file provided' })

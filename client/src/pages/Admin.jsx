@@ -15,6 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import toast from 'react-hot-toast'
+import { useAuth } from '@/context/AuthContext'
 
 const SERVER_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000'
 const api = (path) => `${SERVER_BASE}${path}`
@@ -307,7 +308,7 @@ function MeetingDetail({ meeting, onClose }) {
     // PK is like "PANCHAYAT#default", extract panchayatId
     const panchayatId = (meeting.PK || '').replace('PANCHAYAT#', '') || meeting.panchayatId || 'default'
     const skEncoded = encodeURIComponent(meeting.SK)
-    axios.get(api(`/api/admin/meetings/${panchayatId}/${skEncoded}`))
+    axios.get(api(`/api/admin/meetings/${encodeURIComponent(panchayatId)}/${skEncoded}`))
       .then(r => setDetail(r.data))
       .catch(() => toast.error('Failed to load meeting details'))
       .finally(() => setLoading(false))
@@ -487,6 +488,7 @@ export default function Admin() {
   const [cases, setCases] = useState([])
   const [casesLoading, setCasesLoading] = useState(false)
   const [caseSearch, setCaseSearch] = useState('')
+  const { user } = useAuth()
   const [caseFilter, setCaseFilter] = useState('All')
   const [selectedCase, setSelectedCase] = useState(null)   // for side panel
   const [followupCase, setFollowupCase] = useState(null)   // for email modal
@@ -589,7 +591,9 @@ export default function Admin() {
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Admin</p>
             <h1 className="text-2xl font-semibold mt-0.5">Platform Dashboard</h1>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Live cross-module intelligence — real-time from database
+              {user?.demo
+                ? 'Public demo — everything shown here is made-up sample data'
+                : 'Live cross-module intelligence — real-time from database'}
             </p>
           </div>
           <button

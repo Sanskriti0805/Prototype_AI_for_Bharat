@@ -4,7 +4,6 @@ import { ArrowLeft, Clock, ChevronRight, Filter, Loader2, AlertCircle } from 'lu
 import { apiClient } from '@/lib/axios'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
-import { getUserId } from '@/utils/userId'
 import { useLanguage } from '@/context/LanguageContext'
 
 const statusVariant = (s) => {
@@ -20,7 +19,6 @@ export default function Cases() {
   const [error, setError] = useState(null)
   const navigate = useNavigate()
   const { t } = useLanguage()
-  const userId = getUserId()
 
   useEffect(() => {
     fetchCases()
@@ -30,7 +28,7 @@ export default function Cases() {
     setLoading(true)
     setError(null)
     try {
-      const response = await apiClient.get(`/api/cases/${userId}?userId=${userId}`)
+      const response = await apiClient.get('/api/cases')
       setCases(response.data.cases || [])
     } catch (err) {
       setError(err.response?.data?.error || t('failed_fetch_cases'))

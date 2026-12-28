@@ -1,12 +1,16 @@
 import { Router } from 'express'
 import { PutCommand, GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb'
 import { dynamo, TABLES } from '../config/dynamodb.js'
+import { requireAuth } from '../middleware/auth.js'
+import { requireOwnPanchayat } from '../lib/records.js'
 
 const router = Router()
+router.use(requireAuth)
 
 router.post('/', async (req, res) => {
   try {
-    const { panchayatId, year, allocations } = req.body
+    const { year, allocations } = req.body
+    const panchayatId = req.user.userId
     await dynamo.send(new PutCommand({
       TableName: TABLES.BUDGET,
       Item: { PK: `BUDGET#${panchayatId}`, SK: `YEAR#${year}`, panchayatId, year, allocations, updatedAt: new Date().toISOString() },
@@ -21,7 +25,7 @@ router.post('/', async (req, res) => {
   }
 })
 
-router.get('/:panchayatId', async (req, res) => {
+router.get('/:panchayatId', requireOwnPanchayat, async (req, res) => {
   try {
     const year = req.query.year || new Date().getFullYear()
     const result = await dynamo.send(new GetCommand({
@@ -37,7 +41,7 @@ router.get('/:panchayatId', async (req, res) => {
 })
 
 // Get all budget years for a panchayat (history)
-router.get('/:panchayatId/history', async (req, res) => {
+router.get('/:panchayatId/history', requireOwnPanchayat, async (req, res) => {
   try {
     const result = await dynamo.send(new QueryCommand({
       TableName: TABLES.BUDGET,

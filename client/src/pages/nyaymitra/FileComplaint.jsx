@@ -7,7 +7,6 @@ import { jsPDF } from 'jspdf'
 import Button from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import Badge from '@/components/ui/Badge'
-import { getUserId } from '@/utils/userId'
 import { useLanguage } from '@/context/LanguageContext'
 import { getAuthoritiesForCategory, CATEGORY_SCOPES } from '@/lib/authorityData'
 
@@ -247,7 +246,6 @@ export default function FileComplaint() {
 
     try {
       const response = await apiClient.post('/api/cases', {
-        userId: getUserId(),
         type: category?.category || 'wage-dispute',
         description: transcript,
         transcript,

@@ -1,23 +1,26 @@
 import { Router } from 'express'
-import { PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
-import { v4 as uuidv4 } from 'uuid'
+import { PutCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
 import nodemailer from 'nodemailer'
 import { dynamo, TABLES } from '../config/dynamodb.js'
+import { requireAuth } from '../middleware/auth.js'
+import { loadOwned, putNew } from '../lib/records.js'
+import { analyzePanchayat } from '../lib/patterns.js'
 
 const router = Router()
+router.use(requireAuth)
+
+const loadOwnCase = (req, res, caseId) =>
+  loadOwned(req, res, { table: TABLES.CASES, pk: `CASE#${caseId}` })
 
 /** POST /api/cases — file a new complaint */
 router.post('/', async (req, res) => {
   try {
-    const { userId, type, description, transcript, language, notice, panchayatId, lawCited, isSigned, signedAt, maskedAadhaar } = req.body
-    const caseId = `LC-2026-${Math.floor(10000 + Math.random() * 90000)}`
+    const { type, description, transcript, language, notice, panchayatId, lawCited, isSigned, signedAt, maskedAadhaar } = req.body
     const now = new Date().toISOString()
 
     const item = {
-      PK: `CASE#${caseId}`,
       SK: 'METADATA',
-      caseId,
-      userId,
+      userId: req.user.userId,
       type,
       description,
       transcript,
@@ -33,7 +36,10 @@ router.post('/', async (req, res) => {
       updatedAt: now,
     }
 
-    await dynamo.send(new PutCommand({ TableName: TABLES.CASES, Item: item }))
+    const { caseId } = await putNew(TABLES.CASES, () => {
+      const id = `LC-2026-${Math.floor(10000 + Math.random() * 90000)}`
+      return { ...item, PK: `CASE#${id}`, caseId: id }
+    })
 
     // Auto-trigger integration pattern detection (fire-and-forget)
     // This is the NyayMitra → PanchayatGPT bridge: when a citizen files a case,
@@ -41,12 +47,7 @@ router.post('/', async (req, res) => {
     // MGNREGA cases in 30 days) and writes an alert to DynamoDB that the
     // Sarpanch sees on their PanchayatGPT dashboard.
     if (panchayatId) {
-      const port = process.env.PORT || 5000
-      fetch(`http://localhost:${port}/api/integration/analyze`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ panchayatId }),
-      }).catch(() => {}) // never block the case filing response
+      analyzePanchayat(panchayatId).catch(() => {}) // never block the case filing response
     }
 
     return res.status(201).json({ caseId, status: 'Filed', createdAt: now })
@@ -56,35 +57,26 @@ router.post('/', async (req, res) => {
   }
 })
 
-/** GET /api/cases/:caseIdOrUserId — get specific case or list by user */
-router.get('/:idParam', async (req, res) => {
+/** GET /api/cases — the signed-in user's cases (scan approach for MVP) */
+router.get('/', async (req, res) => {
   try {
-    const { idParam } = req.params
-    const userId = req.query.userId
-
-    // If userId query param, list cases for that user (scan approach for MVP)
-    if (userId) {
-      const { ScanCommand } = await import('@aws-sdk/lib-dynamodb')
-      const result = await dynamo.send(new ScanCommand({
-        TableName: TABLES.CASES,
-        FilterExpression: 'userId = :uid',
-        ExpressionAttributeValues: { ':uid': userId },
-      }))
-      return res.json({ cases: result.Items || [] })
-    }
-
-    // Otherwise fetch single case by caseId
-    const { GetCommand } = await import('@aws-sdk/lib-dynamodb')
-    const result = await dynamo.send(new GetCommand({
+    const result = await dynamo.send(new ScanCommand({
       TableName: TABLES.CASES,
-      Key: { PK: `CASE#${idParam}`, SK: 'METADATA' },
+      FilterExpression: 'userId = :uid',
+      ExpressionAttributeValues: { ':uid': req.user.userId },
     }))
+    return res.json({ cases: result.Items || [] })
+  } catch (err) {
+    console.error(err)
+    return res.status(500).json({ error: 'Failed to fetch cases' })
+  }
+})
 
-    if (!result.Item) {
-      return res.status(404).json({ error: 'Case not found' })
-    }
-
-    return res.json(result.Item)
+/** GET /api/cases/:id — one of the signed-in user's cases */
+router.get('/:id', async (req, res) => {
+  try {
+    const item = await loadOwnCase(req, res, req.params.id)
+    if (item) return res.json(item)
   } catch (err) {
     console.error(err)
     return res.status(500).json({ error: 'Failed to fetch cases' })
@@ -95,6 +87,8 @@ router.get('/:idParam', async (req, res) => {
 router.patch('/:id/status', async (req, res) => {
   try {
     const { status } = req.body
+    if (!(await loadOwnCase(req, res, req.params.id))) return
+
     await dynamo.send(new UpdateCommand({
       TableName: TABLES.CASES,
       Key: { PK: `CASE#${req.params.id}`, SK: 'METADATA' },
@@ -112,6 +106,8 @@ router.patch('/:id/status', async (req, res) => {
 router.post('/:id/timeline', async (req, res) => {
   try {
     const { description, eventType } = req.body
+    if (!(await loadOwnCase(req, res, req.params.id))) return
+
     const eventId = `EVT${Date.now()}`
     
     await dynamo.send(new PutCommand({
@@ -149,6 +145,7 @@ router.post('/:id/dispatch-email', async (req, res) => {
     if (!toEmails.length || !noticeText) {
       return res.status(400).json({ error: 'At least one recipient email and noticeText are required' })
     }
+    if (!(await loadOwnCase(req, res, id))) return
 
     const sentAt = new Date().toISOString()
     const serverIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '127.0.0.1').split(',')[0].trim()
@@ -184,8 +181,7 @@ router.post('/:id/dispatch-email', async (req, res) => {
     })
 
     // Update DynamoDB case record
-    const { UpdateCommand: UC } = await import('@aws-sdk/lib-dynamodb')
-    await dynamo.send(new (await import('@aws-sdk/lib-dynamodb')).UpdateCommand({
+    await dynamo.send(new UpdateCommand({
       TableName: TABLES.CASES,
       Key: { PK: `CASE#${id}`, SK: 'METADATA' },
       UpdateExpression: 'SET dispatchedAt = :da, respondentEmail = :re, #s = :st, updatedAt = :ua',

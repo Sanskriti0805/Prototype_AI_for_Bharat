@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken'
+import { isDemoAccount } from '../lib/tokens.js'
 
 /**
  * Express middleware: verifies JWT from Authorization header.
@@ -17,6 +18,10 @@ export function requireAuth(req, res, next) {
   try {
     const token = auth.slice(7)
     const decoded = jwt.verify(token, process.env.JWT_SECRET)
+    // Tokens for the shared demo accounts issued before demo sessions existed
+    if (isDemoAccount(decoded.userId)) {
+      return res.status(401).json({ error: 'Please log in again' })
+    }
     req.user = decoded
     next()
   } catch (err) {
@@ -29,6 +34,7 @@ export function requireAuth(req, res, next) {
 
 /**
  * Role-based access control (use after requireAuth).
+ * Public demo sessions never pass, whatever role they show in the UI.
  * @param  {...string} roles — allowed roles e.g. 'admin', 'citizen', 'panchayat'
  */
 export function requireRole(...roles) {
@@ -36,7 +42,7 @@ export function requireRole(...roles) {
     if (!req.user) {
       return res.status(401).json({ error: 'Authentication required' })
     }
-    if (!roles.includes(req.user.role)) {
+    if (req.user.demo || !roles.includes(req.user.role)) {
       return res.status(403).json({ error: 'Insufficient permissions' })
     }
     next()

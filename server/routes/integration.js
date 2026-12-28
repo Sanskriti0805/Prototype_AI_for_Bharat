@@ -1,54 +1,24 @@
 import { Router } from 'express'
-import { QueryCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb'
+import { ScanCommand } from '@aws-sdk/lib-dynamodb'
 import { dynamo, TABLES } from '../config/dynamodb.js'
+import { requireAuth, requireRole } from '../middleware/auth.js'
+import { requireOwnPanchayat } from '../lib/records.js'
+import { analyzePanchayat } from '../lib/patterns.js'
 
 const router = Router()
+router.use(requireAuth)
 
-const MGNREGA_THRESHOLD = 5
-
-/**
- * POST /api/integration/analyze
- * Scan recent cases for a panchayat, fire alert if MGNREGA threshold crossed.
- */
-router.post('/analyze', async (req, res) => {
+/** POST /api/integration/analyze — run pattern detection for a panchayat (admin) */
+router.post('/analyze', requireRole('admin'), async (req, res) => {
   try {
-    const { panchayatId } = req.body
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
-
-    // TODO: real GSI filter by panchayatId + createdAt
-    const result = await dynamo.send(new ScanCommand({ TableName: TABLES.CASES }))
-    const cases = (result.Items || []).filter(
-      c => c.panchayatId === panchayatId && c.createdAt > thirtyDaysAgo
-    )
-
-    const mgnregaCases = cases.filter(c => c.type === 'MGNREGA Wage Dispute')
-
-    if (mgnregaCases.length >= MGNREGA_THRESHOLD) {
-      const alertId = `ALERT#${panchayatId}#MGNREGA#${Date.now()}`
-      await dynamo.send(new PutCommand({
-        TableName: TABLES.ALERTS,
-        Item: {
-          PK: alertId,
-          SK: 'ALERT',
-          panchayatId,
-          type: 'MGNREGA_PATTERN',
-          count: mgnregaCases.length,
-          message: `${mgnregaCases.length} MGNREGA wage complaints detected this month. Consider escalating to BDO for payment release.`,
-          severity: 'warning',
-          createdAt: new Date().toISOString(),
-          resolved: false,
-        },
-      }))
-    }
-
-    return res.json({ analyzed: cases.length, mgnregaCount: mgnregaCases.length, alertFired: mgnregaCases.length >= MGNREGA_THRESHOLD })
+    return res.json(await analyzePanchayat(req.body.panchayatId))
   } catch (err) {
     return res.status(500).json({ error: 'Analysis failed' })
   }
 })
 
 /** GET /api/integration/alerts/:panchayatId */
-router.get('/alerts/:panchayatId', async (req, res) => {
+router.get('/alerts/:panchayatId', requireOwnPanchayat, async (req, res) => {
   try {
     // TODO: replace with proper GSI query
     const result = await dynamo.send(new ScanCommand({ TableName: TABLES.ALERTS }))

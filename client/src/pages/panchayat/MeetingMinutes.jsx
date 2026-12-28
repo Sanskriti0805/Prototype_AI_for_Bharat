@@ -11,13 +11,14 @@ import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { exportMeetingMinutesPdf } from '@/utils/pdfExport'
 import { useLanguage } from '@/context/LanguageContext'
+import { getUserId } from '@/utils/userId'
 
 const AI_BASE = import.meta.env.VITE_AI_URL || 'http://localhost:8000'
 const SERVER_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000'
-const PANCHAYAT_ID = 'default'  // TODO: pull from user context when multi-panchayat is implemented
 
 export default function MeetingMinutes() {
   const navigate = useNavigate()
+  const panchayatId = getUserId()
   const { language, t, getTranscribeLang, translateText, translateBatch } = useLanguage()
   const [recording, setRecording] = useState(false)
   const [elapsed, setElapsed] = useState(0)
@@ -46,7 +47,7 @@ export default function MeetingMinutes() {
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true)
     try {
-      const res = await axios.get(`${SERVER_BASE}/api/meetings?panchayatId=${PANCHAYAT_ID}&limit=20`)
+      const res = await axios.get(`${SERVER_BASE}/api/meetings?limit=20`)
       setHistory(res.data.meetings || [])
     } catch { /* silently fail */ } finally {
       setHistoryLoading(false)
@@ -59,7 +60,6 @@ export default function MeetingMinutes() {
   const saveMom = async (rawMins, savedTranscript) => {
     try {
       const res = await axios.post(`${SERVER_BASE}/api/meetings`, {
-        panchayatId: PANCHAYAT_ID,
         meetingDate,
         location,
         attendees: Number(attendees) || 0,
@@ -78,7 +78,7 @@ export default function MeetingMinutes() {
   const openPastMeeting = async (item) => {
     try {
       const res = await axios.get(
-        `${SERVER_BASE}/api/meetings/${PANCHAYAT_ID}/${encodeURIComponent(item.SK)}`
+        `${SERVER_BASE}/api/meetings/${encodeURIComponent(panchayatId)}/${encodeURIComponent(item.SK)}`
       )
       const data = res.data
       setMeetingDate(data.meetingDate)
@@ -99,7 +99,7 @@ export default function MeetingMinutes() {
   const deletePastMeeting = async (item, e) => {
     e.stopPropagation()
     try {
-      await axios.delete(`${SERVER_BASE}/api/meetings/${PANCHAYAT_ID}/${encodeURIComponent(item.SK)}`)
+      await axios.delete(`${SERVER_BASE}/api/meetings/${encodeURIComponent(panchayatId)}/${encodeURIComponent(item.SK)}`)
       setHistory(prev => prev.filter(h => h.SK !== item.SK))
       toast.success('Meeting deleted')
     } catch {
