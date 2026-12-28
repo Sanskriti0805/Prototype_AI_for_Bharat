@@ -54,7 +54,6 @@ app.use((err, _req, res, _next) => {
   res.status(err.status || 500).json({ error: err.message || 'Internal server error' })
 })
 
-// Exported so the tests can find the port and shut the server down.
-export const server = app.listen(PORT, () => {
+app.listen(PORT, () => {
   console.log(`\n🚀 IntegratedGov Server running on http://localhost:${PORT}`)
 })

@@ -56,7 +56,15 @@ await Promise.all(Object.values(TABLES).map((TableName) => dynamo.send(new Creat
   ],
 }))))
 
-const { server } = await import('../index.js')
+// index.js exports nothing (see startup.test.js), so catch the server it starts.
+const { default: express } = await import('express')
+const { listen } = express.application
+let server
+express.application.listen = function (...args) {
+  return (server = listen.apply(this, args))
+}
+export const entryPoint = await import('../index.js')
+express.application.listen = listen
 if (!server.listening) await once(server, 'listening')
 const base = `http://127.0.0.1:${server.address().port}`
 
