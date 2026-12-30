@@ -71,6 +71,18 @@ test('each login to a public demo account gets its own separate identity', async
   assert.notEqual(a.body.user.userId, b.body.user.userId)
 })
 
+for (const [label, stored] of [['missing', undefined], ['different', 'admin']]) {
+  test(`a demo login stays a demo when the id saved in its record is ${label}`, async () => {
+    await put(TABLES.USERS, {
+      PK: 'USER#sarpanch@demo.com', SK: 'PROFILE', userId: stored, name: 'Seeded',
+      role: 'admin', passwordHash: await bcrypt.hash('made-up-pw', 4),
+    })
+    const res = await call('POST', '/api/auth/login', { body: { userId: 'sarpanch@demo.com', password: 'made-up-pw' } })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.user.demo, true)
+  })
+}
+
 test('demo-account tokens issued before this change stop working', async () => {
   const token = tokenFor('admin@gmail.com', { role: 'admin' })
   assert.equal((await call('GET', '/api/auth/me', { token })).status, 401)

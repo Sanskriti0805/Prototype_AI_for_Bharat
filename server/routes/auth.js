@@ -150,7 +150,8 @@ router.post('/login', async (req, res) => {
     const valid = await bcrypt.compare(password, user.passwordHash)
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' })
 
-    return res.json(issueSession(user))
+    // Use the id this record was found by, not the copy stored inside it
+    return res.json(issueSession({ ...user, userId }))
   } catch (err) {
     console.error(err)
     return res.status(500).json({ error: 'Login failed' })
